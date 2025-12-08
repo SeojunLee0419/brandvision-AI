@@ -1,0 +1,12 @@
+names:
+- nike
+nc: 1
+roboflow:
+  license: Private
+  project: find-nikes
+  url: https://app.roboflow.com/nike-nncv7/find-nikes/1
+  version: 1
+  workspace: nike-nncv7
+test: ../test/images
+train: ../train/images
+val: ../valid/images
