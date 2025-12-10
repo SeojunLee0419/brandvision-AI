@@ -13,7 +13,7 @@ DEFAULT_VIDEO_PATH = "nike_commercial.mp4"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_JSON = os.path.join(BASE_DIR, "../public/analysis_result.json")
 OUTPUT_VIDEO = os.path.join(BASE_DIR, "../public/annotated_video.mp4")
-CONFIDENCE_THRESHOLD = 0.2 
+CONFIDENCE_THRESHOLD = 0.01 
 
 def analyze_video(video_path):
     print(f"Loading custom Nike Logo model: {os.path.join(BASE_DIR, 'models/nike_logo.pt')}")
@@ -51,7 +51,16 @@ def analyze_video(video_path):
             break
 
         # Run Tracking (persist=True for ID tracking)
-        results = model.track(frame, persist=True, conf=CONFIDENCE_THRESHOLD, verbose=False)
+        # iou=0.3: Lower IoU threshold for better detection of small/overlapping logos
+        # imgsz=1280: Larger image size for better small object detection
+        results = model.track(
+            frame,
+            persist=True,
+            conf=CONFIDENCE_THRESHOLD,
+            iou=0.3,           # Lower IoU threshold
+            imgsz=1280,        # Increase from default 640 for small objects
+            verbose=False
+        )
         
         # Analyze Detections
         if results[0].boxes.id is not None:

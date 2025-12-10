@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import {
     Chart as ChartJS,
     CategoryScale,
@@ -28,6 +28,50 @@ ChartJS.register(
 );
 
 const Dashboard = ({ currentTime, analysisData, onSeek }) => {
+    // State for accumulated detection log
+    const [detectionLog, setDetectionLog] = useState([]);
+    const logContainerRef = useRef(null);
+    const lastProcessedFrame = useRef(-1);
+
+    // Add new detections to log as video plays
+    useEffect(() => {
+        if (!analysisData) return;
+
+        const FPS = 25;
+        const currentFrame = Math.floor(currentTime * FPS);
+
+        // Only add new detections if we're moving forward
+        if (currentFrame > lastProcessedFrame.current) {
+            const currentDetections = analysisData[currentFrame] || [];
+
+            if (currentDetections.length > 0) {
+                const timestamp = new Date().toISOString().substr(11, 8);
+                const newEntries = currentDetections.slice(0, 3).map((det, i) => ({
+                    id: `${currentFrame}-${i}`,
+                    timestamp,
+                    brand: det.brand,
+                    confidence: det.confidence,
+                    time: currentTime.toFixed(1)
+                }));
+
+                setDetectionLog(prev => [...prev, ...newEntries].slice(-100)); // Keep last 100 entries
+            }
+
+            lastProcessedFrame.current = currentFrame;
+        } else if (currentFrame < lastProcessedFrame.current - FPS) {
+            // User seeked backward significantly, reset log
+            setDetectionLog([]);
+            lastProcessedFrame.current = -1;
+        }
+    }, [currentTime, analysisData]);
+
+    // Auto-scroll to bottom when new entries are added
+    useEffect(() => {
+        if (logContainerRef.current) {
+            logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
+        }
+    }, [detectionLog]);
+
     // Calculate Stats (Adapted for Frame-based Data)
     const stats = useMemo(() => {
         if (!analysisData) return { totalDuration: 0, totalValue: 0, brands: {}, chartLabels: [], chartData: [] };
@@ -39,11 +83,18 @@ const Dashboard = ({ currentTime, analysisData, onSeek }) => {
         const brandFrames = {};
         const timeSeriesData = new Array(300).fill(0); // Setup buckets for 5 minutes
 
+        // Calculate current frame from currentTime
+        const currentFrame = Math.floor(currentTime * FPS);
+
         Object.entries(analysisData).forEach(([key, detections]) => {
             if (!detections || detections.length === 0) return;
 
             // Safe conversion (handle both string keys "0" and integer keys 0)
             const frameIdx = parseInt(key, 10);
+
+            // Only count frames up to current time
+            if (frameIdx > currentFrame) return;
+
             const second = Math.floor(frameIdx / FPS);
 
             // Unique brands in this frame
@@ -69,7 +120,10 @@ const Dashboard = ({ currentTime, analysisData, onSeek }) => {
 
         // Prepare Chart Data
         // Filter out empty trailing seconds
-        const maxSecond = Math.ceil(Object.keys(analysisData).length / FPS) || 60;
+        // Get the maximum frame index, not the count of keys
+        const frameIndices = Object.keys(analysisData).map(k => parseInt(k, 10));
+        const maxFrame = frameIndices.length > 0 ? Math.max(...frameIndices) : 0;
+        const maxSecond = Math.ceil(maxFrame / FPS) || 60;
         const validTimeSeries = timeSeriesData.slice(0, maxSecond + 1);
 
         const chartLabels = validTimeSeries.map((_, i) => {
@@ -88,7 +142,7 @@ const Dashboard = ({ currentTime, analysisData, onSeek }) => {
             chartData,
             brandFrames
         };
-    }, [analysisData]);
+    }, [analysisData, currentTime]); // Add currentTime dependency for real-time updates
 
     const { totalDuration, totalValue, chartLabels, chartData, brandFrames } = stats;
 
@@ -97,7 +151,7 @@ const Dashboard = ({ currentTime, analysisData, onSeek }) => {
         labels: chartLabels,
         datasets: [
             {
-                label: 'Nike 노출 강도 (%)',
+                label: 'Nike Exposure Intensity (%)',
                 data: chartData,
                 borderColor: '#ef4444',
                 backgroundColor: 'rgba(239, 68, 68, 0.2)',
@@ -117,7 +171,7 @@ const Dashboard = ({ currentTime, analysisData, onSeek }) => {
             tooltip: {
                 mode: 'index',
                 intersect: false,
-                callbacks: { label: (c) => `노출 강도: ${c.raw}%` }
+                callbacks: { label: (c) => `Exposure: ${c.raw}%` }
             }
         },
         scales: {
@@ -161,7 +215,7 @@ const Dashboard = ({ currentTime, analysisData, onSeek }) => {
             <h2 className="text-xl font-bold text-white mb-2 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                     <span className="w-2 h-8 bg-blue-500 rounded-full"></span>
-                    실시간 분석 대시보드
+                    Real-time Analysis Dashboard
                 </div>
                 <div className="text-xs font-normal text-slate-400 bg-slate-800 px-2 py-1 rounded border border-slate-700">
                     <span className="text-red-400 animate-pulse">●</span> LIVE
@@ -172,7 +226,7 @@ const Dashboard = ({ currentTime, analysisData, onSeek }) => {
             <div className="grid grid-cols-2 gap-3">
                 <div className="bg-slate-800 p-3 rounded-lg border border-slate-700">
                     <div className="flex items-center gap-2 text-slate-400 text-xs mb-1">
-                        <DollarSign size={14} /> 노출 가치 (Est. Value)
+                        <DollarSign size={14} /> Estimated Value
                     </div>
                     <div className="text-xl font-bold text-green-400">
                         ${Number(totalValue).toLocaleString()}
@@ -180,7 +234,7 @@ const Dashboard = ({ currentTime, analysisData, onSeek }) => {
                 </div>
                 <div className="bg-slate-800 p-3 rounded-lg border border-slate-700">
                     <div className="flex items-center gap-2 text-slate-400 text-xs mb-1">
-                        <Clock size={14} /> 총 노출 시간
+                        <Clock size={14} /> Total Exposure Time
                     </div>
                     <div className="text-xl font-bold text-blue-400">
                         {totalDuration}s
@@ -191,7 +245,7 @@ const Dashboard = ({ currentTime, analysisData, onSeek }) => {
             {/* Share of Voice */}
             <div className="bg-slate-800 p-4 rounded-xl border border-slate-700 flex-none min-h-[160px]">
                 <h3 className="text-sm font-semibold text-slate-300 mb-2 flex items-center gap-2">
-                    <Clock size={16} /> 브랜드 점유율
+                    <Clock size={16} /> Brand Share
                 </h3>
                 <div className="h-32 flex items-center justify-center relative">
                     <Doughnut data={doughnutData} options={doughnutOptions} />
@@ -205,7 +259,7 @@ const Dashboard = ({ currentTime, analysisData, onSeek }) => {
             {/* Time Series Chart */}
             <div className="bg-slate-800 p-4 rounded-xl border border-slate-700 flex-1 flex flex-col min-h-[200px]">
                 <h3 className="text-sm font-semibold text-slate-300 mb-4 flex items-center gap-2">
-                    <Activity size={16} /> 시간별 노출 현황
+                    <Activity size={16} /> Exposure Over Time
                 </h3>
                 <div className="flex-1 w-full relative">
                     <Line data={lineData} options={lineOptions} />
@@ -215,15 +269,20 @@ const Dashboard = ({ currentTime, analysisData, onSeek }) => {
             {/* Log */}
             <div className="bg-slate-800 p-4 rounded-xl border border-slate-700">
                 <h3 className="text-sm font-semibold text-slate-300 mb-2 flex items-center gap-2">
-                    <TrendingUp size={16} /> 실시간 감지 로그
+                    <TrendingUp size={16} /> Real-time Detection Log
                 </h3>
-                <div className="h-24 overflow-y-auto text-xs text-slate-400 font-mono space-y-1 scrollbar-hide">
-                    {(analysisData && Object.keys(analysisData).length > 0) ? (
-                        <div className="text-green-400">
-                            • 시스템 정상 가동 중...
-                        </div>
+                <div
+                    ref={logContainerRef}
+                    className="h-24 overflow-y-auto text-xs text-slate-400 font-mono space-y-1 scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-slate-800"
+                >
+                    {detectionLog.length > 0 ? (
+                        detectionLog.map((entry) => (
+                            <div key={entry.id} className="text-green-400">
+                                • {entry.timestamp} ({entry.time}s) - {entry.brand} detected ({(entry.confidence * 100).toFixed(0)}%)
+                            </div>
+                        ))
                     ) : (
-                        <div className="text-slate-600 italic">...</div>
+                        <div className="text-slate-500">• Waiting for detections...</div>
                     )}
                 </div>
             </div>

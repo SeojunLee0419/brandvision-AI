@@ -15,9 +15,21 @@ from ultralytics import YOLO
 
 # --- CONFIGURATION ---
 ROBOFLOW_API_KEY = os.environ.get("ROBOFLOW_API_KEY")  # Set this in your environment
-WORKSPACE = "nike-nncv7"
-PROJECT = "find-nikes"
-VERSION = 1
+
+# Option 1: Original dataset (limited to commercial video frames)
+# WORKSPACE = "nike-nncv7"
+# PROJECT = "find-nikes"
+# VERSION = 1
+
+# Option 2: Brand logos dataset (more diverse, includes apparel)
+# Recommended for better detection on clothing/hats
+WORKSPACE = "roboflow-100"
+PROJECT = "brand-identification"
+VERSION = 2
+
+# Option 3: You can also try these public datasets:
+# - "logo-detection-zwbe2" (comprehensive brand logos)
+# - "logo-recognition-ogrno" (various logo types)
 
 # Model output path
 MODEL_OUTPUT_DIR = "models"
@@ -55,20 +67,31 @@ def train_model(data_yaml_path):
     # Create output directory
     os.makedirs(MODEL_OUTPUT_DIR, exist_ok=True)
     
-    # Load base YOLOv8 nano model (fast training)
-    model = YOLO('yolov8n.pt')
+    # Load base YOLOv8 small model (better accuracy for small objects)
+    # Options: yolov8n.pt (nano), yolov8s.pt (small), yolov8m.pt (medium)
+    model = YOLO('yolov8s.pt')  # Changed from nano to small for better detection
     
     # Train on the Nike logo dataset
-    # Using small epochs for demo; increase for production
+    # Optimized parameters for small object detection (logos on apparel)
     results = model.train(
         data=data_yaml_path,
-        epochs=100,          # Increased to 100 for small dataset
+        epochs=150,          # Increased epochs for better learning
         imgsz=640,
         batch=8,
         name="nike_logo_detector",
         project="runs/detect",
-        patience=5,
+        patience=10,         # More patience for convergence
         verbose=True,
+        # Data augmentation for better generalization
+        hsv_h=0.015,        # Hue augmentation
+        hsv_s=0.7,          # Saturation augmentation
+        hsv_v=0.4,          # Value augmentation
+        degrees=10,          # Rotation augmentation
+        translate=0.1,       # Translation augmentation
+        scale=0.5,          # Scale augmentation (important for logos at different sizes)
+        flipud=0.0,         # No vertical flip (logos have orientation)
+        fliplr=0.5,         # Horizontal flip (50% chance)
+        mosaic=1.0,         # Mosaic augmentation
     )
     
     # The best model is saved in runs/detect/nike_logo_detector/weights/best.pt

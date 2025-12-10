@@ -3,7 +3,7 @@ import VideoPlayer from './components/VideoPlayer';
 import Dashboard from './components/Dashboard';
 import Overlay from './components/Overlay';
 import { MOCK_ANALYSIS } from './data/mockAnalysis';
-import { Search } from 'lucide-react';
+import { Search, Upload } from 'lucide-react';
 
 function App() {
   const [inputUrl, setInputUrl] = useState('');
@@ -11,15 +11,27 @@ function App() {
   const [currentTime, setCurrentTime] = useState(0);
   const [isVideoReady, setIsVideoReady] = useState(false);
   const [realAnalysisData, setRealAnalysisData] = useState({}); // Store fetched data
+  const [minConfidence, setMinConfidence] = useState(0.2); // Default 20%
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisProgress, setAnalysisProgress] = useState('');
 
   const playerRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   // Fetch real analysis data on mount (from public folder)
   useEffect(() => {
-    fetch('/analysis_result.json')
+    // Add cache-busting timestamp to force fresh data
+    const timestamp = new Date().getTime();
+    fetch(`/analysis_result.json?t=${timestamp}`, {
+      cache: 'no-cache',
+      headers: {
+        'Cache-Control': 'no-cache',
+        'Pragma': 'no-cache'
+      }
+    })
       .then(res => res.json())
       .then(data => {
-        console.log("✅ Loaded Analysis Data:", Object.keys(data).length, "seconds of data");
+        console.log("✅ Loaded Analysis Data:", Object.keys(data).length, "frames of data");
         setRealAnalysisData(data);
       })
       .catch(err => {
@@ -41,27 +53,146 @@ function App() {
     }
   };
 
-  const handleUrlSubmit = (e) => {
+  const handleUrlSubmit = async (e) => {
     e.preventDefault();
     if (!inputUrl) return;
 
-    // Simple extract ID for demo (supports standard youtube URLs)
-    let videoId = inputUrl;
-    try {
-      const urlObj = new URL(inputUrl);
-      if (urlObj.hostname.includes('youtube.com')) {
-        videoId = urlObj.searchParams.get('v');
-      } else if (urlObj.hostname.includes('youtu.be')) {
-        videoId = urlObj.pathname.slice(1);
+    // Check if it's a YouTube URL
+    const isYouTubeUrl = inputUrl.includes('youtube.com') || inputUrl.includes('youtu.be');
+
+    if (isYouTubeUrl) {
+      // Trigger download and analysis
+      setIsAnalyzing(true);
+      setAnalysisProgress('Starting download...');
+
+      try {
+        const response = await fetch('http://localhost:5001/api/analyze-youtube', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: inputUrl })
+        });
+
+        if (response.ok) {
+          // Poll for status updates
+          const checkStatus = setInterval(async () => {
+            const statusRes = await fetch('http://localhost:5001/api/status');
+            const status = await statusRes.json();
+
+            setAnalysisProgress(status.progress);
+
+            if (!status.is_analyzing) {
+              clearInterval(checkStatus);
+              setIsAnalyzing(false);
+
+              if (status.error) {
+                alert(`Error: ${status.error}`);
+              } else {
+                // Reload analysis data
+                const timestamp = new Date().getTime();
+                const dataRes = await fetch(`/analysis_result.json?t=${timestamp}`, {
+                  cache: 'no-cache'
+                });
+                const data = await dataRes.json();
+                setRealAnalysisData(data);
+                alert('Analysis complete! Results updated.');
+              }
+            }
+          }, 2000); // Check every 2 seconds
+        } else {
+          const error = await response.json();
+          alert(`Error: ${error.error}`);
+          setIsAnalyzing(false);
+        }
+      } catch (error) {
+        console.error('Failed to start analysis:', error);
+        alert('Failed to connect to backend server. Make sure it\'s running on port 5001.');
+        setIsAnalyzing(false);
       }
-    } catch (e) {
-      // Assume direct ID if not URL
+    } else {
+      // Simple extract ID for demo (supports standard youtube URLs)
+      let videoId = inputUrl;
+      try {
+        const urlObj = new URL(inputUrl);
+        if (urlObj.hostname.includes('youtube.com')) {
+          videoId = urlObj.searchParams.get('v');
+        } else if (urlObj.hostname.includes('youtu.be')) {
+          videoId = urlObj.pathname.slice(1);
+        }
+      } catch (e) {
+        // Assume direct ID if not URL
+      }
+
+      if (videoId) {
+        setCurrentVideoId(videoId);
+        console.log("Analyze requested for:", videoId);
+      }
+    }
+  };
+
+  const handleFileUpload = async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    // Check file type
+    const allowedTypes = ['video/mp4', 'video/avi', 'video/mov', 'video/quicktime', 'video/x-matroska', 'video/webm'];
+    if (!allowedTypes.includes(file.type)) {
+      alert('Please upload a valid video file (MP4, AVI, MOV, MKV, WebM)');
+      return;
     }
 
-    if (videoId) {
-      setCurrentVideoId(videoId);
-      console.log("Analyze requested for:", videoId);
+    setIsAnalyzing(true);
+    setAnalysisProgress('Uploading...');
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+      const response = await fetch('http://localhost:5001/api/upload-video', {
+        method: 'POST',
+        body: formData
+      });
+
+      if (response.ok) {
+        setAnalysisProgress('Processing...');
+
+        // Poll for status updates
+        const checkStatus = setInterval(async () => {
+          const statusRes = await fetch('http://localhost:5001/api/status');
+          const status = await statusRes.json();
+
+          setAnalysisProgress(status.progress);
+
+          if (!status.is_analyzing) {
+            clearInterval(checkStatus);
+            setIsAnalyzing(false);
+
+            if (status.error) {
+              alert(`Error: ${status.error}`);
+            } else {
+              // Reload analysis data
+              const timestamp = new Date().getTime();
+              const dataRes = await fetch(`/analysis_result.json?t=${timestamp}`, {
+                cache: 'no-cache'
+              });
+              const data = await dataRes.json();
+              setRealAnalysisData(data);
+              alert('Analysis complete! Results updated.');
+            }
+          }
+        }, 2000); // Check every 2 seconds
+      } else {
+        const error = await response.json();
+        alert(`Error: ${error.error}`);
+        setIsAnalyzing(false);
+      }
+    } catch (error) {
+      console.error('Failed to upload:', error);
+      alert('Failed to connect to backend server. Make sure it\'s running on port 5001.');
+      setIsAnalyzing(false);
     }
+
+    // Reset file input
+    event.target.value = '';
   };
 
   // Dynamic getDetections using fetched data (Frame-based for smoothness)
@@ -105,17 +236,39 @@ function App() {
             type="text"
             value={inputUrl}
             onChange={(e) => setInputUrl(e.target.value)}
-            placeholder="Search or paste YouTube URL..."
-            className="w-full bg-slate-900 border border-slate-700 rounded-full pl-10 pr-5 py-2 text-sm focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all placeholder:text-slate-600"
+            placeholder="Paste YouTube URL to download and analyze..."
+            disabled={isAnalyzing}
+            className="w-full bg-slate-900 border border-slate-700 rounded-full pl-10 pr-5 py-2 text-sm focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all placeholder:text-slate-600 disabled:opacity-50 disabled:cursor-not-allowed"
           />
+          {isAnalyzing && (
+            <div className="absolute inset-y-0 right-3 flex items-center gap-2">
+              <div className="animate-spin h-4 w-4 border-2 border-blue-500 border-t-transparent rounded-full"></div>
+              <span className="text-xs text-blue-400">{analysisProgress}</span>
+            </div>
+          )}
         </form>
 
         <div className="flex items-center gap-3">
           <span className="px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 text-xs font-medium border border-blue-500/20 hidden sm:block">
             BETA
           </span>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="video/*"
+            onChange={handleFileUpload}
+            className="hidden"
+          />
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isAnalyzing}
+            className="bg-green-600 hover:bg-green-500 text-white text-sm px-4 py-2 rounded-lg font-medium transition-colors shadow-lg shadow-green-500/20 whitespace-nowrap flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <Upload size={16} />
+            Upload Video
+          </button>
           <button className="bg-blue-600 hover:bg-blue-500 text-white text-sm px-4 py-2 rounded-lg font-medium transition-colors shadow-lg shadow-blue-500/20 whitespace-nowrap">
-            리포트 다운로드
+            Download Report
           </button>
         </div>
       </header>
@@ -148,8 +301,8 @@ function App() {
             {/* Video Controls / Info */}
             <div className="h-24 bg-slate-900/50 rounded-xl border border-slate-800 p-4 flex items-center justify-between">
               <div>
-                <h2 className="text-lg font-semibold text-white">프리미어 리그 하이라이트 분석</h2>
-                <p className="text-slate-400 text-sm">실시간 브랜드 노출 및 ROI 자동 분석 중...</p>
+                <h2 className="text-lg font-semibold text-white">Premier League Highlights Analysis</h2>
+                <p className="text-slate-400 text-sm">Real-time brand exposure and ROI analysis in progress...</p>
               </div>
 
               <div className="flex gap-2 bg-slate-800/50 p-1 rounded-lg border border-slate-700">

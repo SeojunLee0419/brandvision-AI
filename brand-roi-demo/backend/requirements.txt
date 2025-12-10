@@ -3,3 +3,5 @@ opencv-python
 numpy
 yt-dlp
 roboflow
+flask
+flask-cors
