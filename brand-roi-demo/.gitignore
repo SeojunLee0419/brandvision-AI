@@ -22,3 +22,19 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Video files and analysis outputs
+uploads/
+downloads/
+*.mp4
+!public/*.mp4
+
+# ML Training outputs
+runs/
+*.pt
+!backend/models/*.pt
+
+# Datasets
+*-1/
+Brand-*/
+Find-*
